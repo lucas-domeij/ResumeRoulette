@@ -21,6 +21,7 @@ const OPENAI_MODEL = process.env.OPENAI_MODEL || 'gpt-4.1-mini';
 const openai = process.env.OPENAI_API_KEY ? new OpenAI({ apiKey: process.env.OPENAI_API_KEY }) : null;
 const csvSourceCache = new Map();
 const enrichmentCache = new Map();
+const artifactWriteCache = new Map();
 
 function escapeHtml(text) {
   return String(text)
@@ -461,7 +462,9 @@ function filterRecords(records, query) {
 }
 
 function pickResumeOrRespond(req, res, options = {}) {
-  if (resumes.length === 0) {
+  const sourceRecords = Array.isArray(options.records) ? options.records : resumes;
+
+  if (sourceRecords.length === 0) {
     res.status(503).type(options.json ? 'application/json' : 'text/plain');
 
     if (options.json) {
@@ -473,7 +476,7 @@ function pickResumeOrRespond(req, res, options = {}) {
     return null;
   }
 
-  const matches = filterRecords(resumes, { ...req.query, ...options.filters });
+  const matches = filterRecords(sourceRecords, { ...req.query, ...options.filters });
 
   if (matches.length === 0) {
     if (options.json) {
@@ -646,35 +649,52 @@ function generatedArtifactBase(record, model) {
 
 async function ensureSavedOpenAIArtifacts(record, enriched) {
   const artifact = generatedArtifactBase(record, OPENAI_MODEL);
-  await fsp.mkdir(artifact.dir, { recursive: true });
+  const pending = artifactWriteCache.get(artifact.slug);
 
-  const [htmlExists, pdfExists, jsonExists] = await Promise.all([
-    fsp.access(artifact.htmlPath).then(() => true, () => false),
-    fsp.access(artifact.pdfPath).then(() => true, () => false),
-    fsp.access(artifact.jsonPath).then(() => true, () => false)
-  ]);
-
-  if (!htmlExists) {
-    await fsp.writeFile(artifact.htmlPath, enriched.html);
+  if (pending) {
+    await pending;
+    return artifact;
   }
 
-  if (!pdfExists) {
-    const t0 = Date.now();
-    await writeHtmlPdf(artifact.pdfPath, enriched.html);
-    console.log(`PDF rendered in ${Date.now() - t0}ms (${artifact.slug})`);
-  }
+  const writePromise = (async () => {
+    await fsp.mkdir(artifact.dir, { recursive: true });
 
-  if (!jsonExists) {
-    await fsp.writeFile(artifact.jsonPath, JSON.stringify({
-      generatedAt: new Date().toISOString(),
-      model: OPENAI_MODEL,
-      sourceRecord: {
-        path: record.path,
-        category: record.category
-      },
-      designDirection: enriched.designDirection,
-      profile: enriched.profile
-    }, null, 2));
+    const [htmlExists, pdfExists, jsonExists] = await Promise.all([
+      fsp.access(artifact.htmlPath).then(() => true, () => false),
+      fsp.access(artifact.pdfPath).then(() => true, () => false),
+      fsp.access(artifact.jsonPath).then(() => true, () => false)
+    ]);
+
+    if (!htmlExists) {
+      await fsp.writeFile(artifact.htmlPath, enriched.html);
+    }
+
+    if (!pdfExists) {
+      const t0 = Date.now();
+      await writeHtmlPdf(artifact.pdfPath, enriched.html);
+      console.log(`PDF rendered in ${Date.now() - t0}ms (${artifact.slug})`);
+    }
+
+    if (!jsonExists) {
+      await fsp.writeFile(artifact.jsonPath, JSON.stringify({
+        generatedAt: new Date().toISOString(),
+        model: OPENAI_MODEL,
+        sourceRecord: {
+          path: record.path,
+          category: record.category
+        },
+        designDirection: enriched.designDirection,
+        profile: enriched.profile
+      }, null, 2));
+    }
+  })();
+
+  artifactWriteCache.set(artifact.slug, writePromise);
+
+  try {
+    await writePromise;
+  } finally {
+    artifactWriteCache.delete(artifact.slug);
   }
 
   return artifact;
@@ -685,6 +705,26 @@ function generatedFileOrRespond(res, slug, ext, type) {
 
   if (!fs.existsSync(filePath)) {
     res.status(404).type('text/plain').send('Generated resume not found.');
+    return null;
+  }
+
+  if (type) {
+    res.setHeader('Content-Type', type);
+  }
+
+  if (ext === 'html') {
+    res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:");
+  }
+
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  return filePath;
+}
+
+function localResumeFileOrRespond(res, record, ext, type) {
+  const filePath = path.join(RESUME_DIR, `${record.path}.${ext}`);
+
+  if (!fs.existsSync(filePath)) {
+    res.status(404).type('text/plain').send('Local resume file not found.');
     return null;
   }
 
@@ -739,6 +779,9 @@ async function listGeneratedArtifacts() {
 const app = express();
 const resumeIndex = loadResumeRecords();
 const resumes = resumeIndex.records;
+const locallyRenderableResumes = resumes.filter((record) =>
+  fs.existsSync(path.join(RESUME_DIR, `${record.path}.html`))
+);
 
 app.disable('x-powered-by');
 app.set('trust proxy', true);
@@ -818,6 +861,36 @@ app.get('/resume/csv/openai.pdf', async (req, res) => {
   } catch (error) {
     res.status(error.statusCode || 500).type('text/plain').send(error.message);
   }
+});
+
+app.get('/resume/random.html', (req, res) => {
+  const record = pickResumeOrRespond(req, res, { records: locallyRenderableResumes });
+
+  if (!record) {
+    return;
+  }
+
+  const filePath = localResumeFileOrRespond(res, record, 'html', 'text/html; charset=utf-8');
+  if (!filePath) {
+    return;
+  }
+
+  res.sendFile(filePath);
+});
+
+app.get('/resume/random.pdf', (req, res) => {
+  const record = pickResumeOrRespond(req, res, { records: locallyRenderableResumes });
+
+  if (!record) {
+    return;
+  }
+
+  const filePath = localResumeFileOrRespond(res, record, 'pdf', 'application/pdf');
+  if (!filePath) {
+    return;
+  }
+
+  res.sendFile(filePath);
 });
 
 app.get('/api/openai/generated/:key', (req, res) => {
@@ -946,6 +1019,16 @@ app.get('/', async (_req, res) => {
         background: linear-gradient(135deg, var(--accent), var(--accent-dark));
         font-weight: 700;
       }
+      .hero-actions {
+        display: flex;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .hero-actions a:last-child {
+        color: var(--accent-dark);
+        background: transparent;
+        border: 1px solid var(--border);
+      }
       code {
         background: rgba(28, 26, 24, 0.06);
         padding: 2px 6px;
@@ -1057,9 +1140,12 @@ app.get('/', async (_req, res) => {
   <body>
     <main>
       <h1>Resume Roulette</h1>
-      <p>Picks a random resume from the dataset, sends it to OpenAI with a seeded design direction, and returns a polished standalone HTML resume and PDF.</p>
+      <p>Loads a random local resume immediately, or generates a slower OpenAI-designed version when you want a polished one-pager.</p>
       <p>Indexed resumes at startup: <strong>${resumes.length}</strong></p>
-      <a href="/resume/csv/openai.html" id="generate-btn" onclick="this.textContent='Generating\u2026';this.style.opacity='0.6';this.style.pointerEvents='none'">Generate a Resume</a>
+      <div class="hero-actions">
+        <a href="/resume/random.html" id="generate-btn" onclick="this.textContent='Loading\u2026';this.style.opacity='0.6';this.style.pointerEvents='none'">Generate a Resume</a>
+        <a href="/resume/csv/openai.html" onclick="this.textContent='Generating\u2026';this.style.opacity='0.6';this.style.pointerEvents='none'">Generate With OpenAI</a>
+      </div>
 
       <div class="ref-section">
         <h2>Filters</h2>
@@ -1084,8 +1170,10 @@ app.get('/', async (_req, res) => {
         <table class="filter-table">
           <thead><tr><th>Route</th><th>Description</th></tr></thead>
           <tbody>
-            <tr><td><code>GET /resume/csv/openai.html</code></td><td>Generate a random resume and redirect to the HTML</td></tr>
-            <tr><td><code>GET /resume/csv/openai.pdf</code></td><td>Generate a random resume and redirect to the PDF</td></tr>
+            <tr><td><code>GET /resume/random.html</code></td><td>Serve a random local HTML resume immediately</td></tr>
+            <tr><td><code>GET /resume/random.pdf</code></td><td>Serve a random local PDF resume immediately</td></tr>
+            <tr><td><code>GET /resume/csv/openai.html</code></td><td>Generate a random OpenAI-designed resume and redirect to the HTML</td></tr>
+            <tr><td><code>GET /resume/csv/openai.pdf</code></td><td>Generate a random OpenAI-designed resume and redirect to the PDF</td></tr>
             <tr><td><code>GET /api/openai/random-resume</code></td><td>Generate and return full JSON with profile, URLs, and preview</td></tr>
             <tr><td><code>GET /resume/openai/:key.html</code></td><td>Serve a previously generated HTML resume</td></tr>
             <tr><td><code>GET /resume/openai/:key.pdf</code></td><td>Serve a previously generated PDF resume</td></tr>
