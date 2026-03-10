@@ -730,26 +730,6 @@ function generatedFileOrRespond(res, slug, ext, type) {
   return filePath;
 }
 
-function localResumeFileOrRespond(res, record, ext, type) {
-  const filePath = path.join(RESUME_DIR, `${record.path}.${ext}`);
-
-  if (!fs.existsSync(filePath)) {
-    res.status(404).type('text/plain').send('Local resume file not found.');
-    return null;
-  }
-
-  if (type) {
-    res.setHeader('Content-Type', type);
-  }
-
-  if (ext === 'html') {
-    res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:");
-  }
-
-  res.setHeader('Cache-Control', 'public, max-age=86400');
-  return filePath;
-}
-
 async function listGeneratedArtifacts() {
   const dirExists = await fsp.access(OPENAI_OUTPUT_DIR).then(() => true, () => false);
   if (!dirExists) {
@@ -789,10 +769,6 @@ async function listGeneratedArtifacts() {
 const app = express();
 const resumeIndex = loadResumeRecords();
 const resumes = resumeIndex.records;
-const locallyRenderableResumes = resumes.filter((record) =>
-  fs.existsSync(path.join(RESUME_DIR, `${record.path}.html`))
-);
-
 app.disable('x-powered-by');
 app.set('trust proxy', true);
 
@@ -871,36 +847,6 @@ app.get('/resume/csv/openai.pdf', async (req, res) => {
   } catch (error) {
     res.status(error.statusCode || 500).type('text/plain').send(error.message);
   }
-});
-
-app.get('/resume/random.html', (req, res) => {
-  const record = pickResumeOrRespond(req, res, { records: locallyRenderableResumes });
-
-  if (!record) {
-    return;
-  }
-
-  const filePath = localResumeFileOrRespond(res, record, 'html', 'text/html; charset=utf-8');
-  if (!filePath) {
-    return;
-  }
-
-  res.sendFile(filePath);
-});
-
-app.get('/resume/random.pdf', (req, res) => {
-  const record = pickResumeOrRespond(req, res, { records: locallyRenderableResumes });
-
-  if (!record) {
-    return;
-  }
-
-  const filePath = localResumeFileOrRespond(res, record, 'pdf', 'application/pdf');
-  if (!filePath) {
-    return;
-  }
-
-  res.sendFile(filePath);
 });
 
 app.get('/api/openai/generated/:key', (req, res) => {
@@ -1034,11 +980,6 @@ app.get('/', async (_req, res) => {
         gap: 12px;
         flex-wrap: wrap;
       }
-      .hero-actions a:last-child {
-        color: var(--accent-dark);
-        background: transparent;
-        border: 1px solid var(--border);
-      }
       code {
         background: rgba(28, 26, 24, 0.06);
         padding: 2px 6px;
@@ -1150,11 +1091,10 @@ app.get('/', async (_req, res) => {
   <body>
     <main>
       <h1>Resume Roulette</h1>
-      <p>Loads a random local resume immediately, or generates a slower OpenAI-designed version when you want a polished one-pager.</p>
+      <p>Generates a polished OpenAI-designed one-pager from a random resume.</p>
       <p>Indexed resumes at startup: <strong>${resumes.length}</strong></p>
       <div class="hero-actions">
-        <a href="/resume/random.html" id="generate-btn" onclick="this.textContent='Loading\u2026';this.style.opacity='0.6';this.style.pointerEvents='none'">Generate a Resume</a>
-        <a href="/resume/csv/openai.html" onclick="this.textContent='Generating\u2026';this.style.opacity='0.6';this.style.pointerEvents='none'">Generate With OpenAI</a>
+        <a href="/resume/csv/openai.html" onclick="this.textContent='Generating\u2026';this.style.opacity='0.6';this.style.pointerEvents='none'">Generate a Resume</a>
       </div>
 
       <div class="ref-section">
@@ -1180,8 +1120,6 @@ app.get('/', async (_req, res) => {
         <table class="filter-table">
           <thead><tr><th>Route</th><th>Description</th></tr></thead>
           <tbody>
-            <tr><td><code>GET /resume/random.html</code></td><td>Serve a random local HTML resume immediately</td></tr>
-            <tr><td><code>GET /resume/random.pdf</code></td><td>Serve a random local PDF resume immediately</td></tr>
             <tr><td><code>GET /resume/csv/openai.html</code></td><td>Generate a random OpenAI-designed resume and redirect to the HTML</td></tr>
             <tr><td><code>GET /resume/csv/openai.pdf</code></td><td>Generate a random OpenAI-designed resume and redirect to the PDF</td></tr>
             <tr><td><code>GET /api/openai/random-resume</code></td><td>Generate and return full JSON with profile, URLs, and preview</td></tr>
