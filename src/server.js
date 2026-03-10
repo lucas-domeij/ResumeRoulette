@@ -9,7 +9,7 @@ const OpenAI = require('openai');
 const { parse } = require('csv-parse/sync');
 const { writeHtmlPdf } = require('./html-to-pdf');
 
-const PORT = Number(process.env.PORT || 3000);
+const PORT = Number(process.env.PORT || 7749);
 const HOST = process.env.HOST || '0.0.0.0';
 const RESUME_DIR = path.resolve(process.env.RESUME_DIR || path.join(process.cwd(), 'data', 'resumes'));
 const RAW_DIR = path.resolve(process.env.RAW_DIR || path.join(process.cwd(), 'data', 'raw'));
@@ -531,6 +531,41 @@ async function enrichRecordWithOpenAI(record) {
   const t0 = Date.now();
   const response = await openai.responses.create({
     model: OPENAI_MODEL,
+    store: false,
+    temperature: 0,
+    text: {
+      format: {
+        type: 'json_schema',
+        name: 'resume',
+        strict: true,
+        schema: {
+          type: 'object',
+          properties: {
+            profile: {
+              type: 'object',
+              properties: {
+                name: { type: 'string' },
+                headline: { type: 'string' },
+                location: { type: ['string', 'null'] },
+                email: { type: ['string', 'null'] },
+                phone: { type: ['string', 'null'] },
+                links: { type: 'array', items: { type: 'string' } },
+                summary: { type: 'string' },
+                skills: { type: 'array', items: { type: 'string' } },
+                highlights: { type: 'array', items: { type: 'string' } },
+                education: { type: 'array', items: { type: 'string' } },
+                category: { type: ['string', 'null'] }
+              },
+              required: ['name', 'headline', 'location', 'email', 'phone', 'links', 'summary', 'skills', 'highlights', 'education', 'category'],
+              additionalProperties: false
+            },
+            html: { type: 'string' }
+          },
+          required: ['profile', 'html'],
+          additionalProperties: false
+        }
+      }
+    },
     input: [
       {
         role: 'system',
@@ -539,7 +574,6 @@ async function enrichRecordWithOpenAI(record) {
             type: 'input_text',
             text: [
               'You create polished printable resume HTML from source resume content.',
-              'Return a JSON object only.',
               hasHtml
                 ? 'The source is HTML from an existing resume. Preserve the structure, sections, and detail from the original HTML. Extract all content including job titles, dates, descriptions, and bullet points.'
                 : 'The source is plain text from a resume.',
@@ -567,22 +601,6 @@ async function enrichRecordWithOpenAI(record) {
             text: JSON.stringify({
               task: 'Produce a polished resume profile and a full standalone HTML resume from the source content.',
               source_format: hasHtml ? 'html' : 'text',
-              schema: {
-                profile: {
-                  name: 'string',
-                  headline: 'string',
-                  location: 'string|null',
-                  email: 'string|null',
-                  phone: 'string|null',
-                  links: ['string'],
-                  summary: 'string',
-                  skills: ['string'],
-                  highlights: ['string'],
-                  education: ['string'],
-                  category: 'string|null'
-                },
-                html: 'string'
-              },
               existing_profile: record.profile || null,
               design_direction: designDirection,
               synthetic_context: {
@@ -601,15 +619,7 @@ async function enrichRecordWithOpenAI(record) {
     ]
   });
 
-  let rawJson = response.output_text;
-  // Strip markdown code fences (```json ... ```)
-  rawJson = rawJson.replace(/^```(?:json)?\s*\n?/i, '').replace(/\n?```\s*$/i, '');
-  // Fix invalid escape sequences inside JSON string values by replacing
-  // bad backslash sequences with the character alone (e.g. \_ → _, \' → ')
-  rawJson = rawJson.replace(/"(?:[^"\\]|\\.)*"/g, (match) =>
-    match.replace(/\\([^"\\\/bfnrtu0-9])/g, '$1')
-  );
-  const parsed = JSON.parse(rawJson);
+  const parsed = JSON.parse(response.output_text);
   const profile = normalizeProfile(parsed.profile || {}, record);
   const html = replacePlaceholderTokens(String(parsed.html || '').trim(), context);
 
