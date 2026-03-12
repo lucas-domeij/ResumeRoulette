@@ -154,49 +154,49 @@ function categoryProfile(record) {
     {
       match: ['sales', 'business-development', 'public-relations', 'marketing'],
       titles: ['Account Executive', 'Sales Manager', 'Business Development Lead', 'Partnerships Manager'],
-      companies: ['Northstar Growth Partners', 'Summit Ridge Commerce', 'Bluefield Revenue Group', 'Harbor Peak Solutions']
+      companies: ['Salesforce', 'HubSpot', 'Oracle', 'SAP', 'Adobe', 'Shopify', 'Mailchimp', 'Zendesk']
     },
     {
       match: ['accountant', 'finance', 'banking'],
       titles: ['Senior Accountant', 'Financial Analyst', 'Finance Manager', 'Controller'],
-      companies: ['Granite Point Finance', 'Ledger Harbor Advisory', 'Crestline Capital Group', 'Northfield Financial Services']
+      companies: ['JPMorgan Chase', 'Goldman Sachs', 'Deloitte', 'PwC', 'KPMG', 'Ernst & Young', 'Morgan Stanley', 'Charles Schwab']
     },
     {
       match: ['engineering', 'information-technology', 'consultant'],
       titles: ['Software Engineer', 'Solutions Consultant', 'Systems Engineer', 'Technical Project Lead'],
-      companies: ['Atlas River Systems', 'Northstar Platform Labs', 'Harbor Peak Technologies', 'Bluefield Digital']
+      companies: ['Google', 'Microsoft', 'Amazon', 'Meta', 'Apple', 'Spotify', 'Stripe', 'Datadog', 'Cloudflare', 'Atlassian']
     },
     {
       match: ['healthcare', 'fitness'],
       titles: ['Care Coordinator', 'Clinical Operations Specialist', 'Wellness Program Manager', 'Health Services Associate'],
-      companies: ['Cedar Stone Health', 'Lakeside Wellness Group', 'Summit Care Partners', 'Harbor Peak Health']
+      companies: ['Kaiser Permanente', 'UnitedHealth Group', 'Mayo Clinic', 'Cleveland Clinic', 'HCA Healthcare', 'CVS Health', 'Peloton', 'Equinox']
     },
     {
       match: ['chef'],
       titles: ['Executive Chef', 'Sous Chef', 'Kitchen Operations Manager', 'Culinary Lead'],
-      companies: ['Copper Table Hospitality', 'Juniper House Kitchen', 'Northfork Dining Group', 'Market Street Bistro']
+      companies: ['Marriott International', 'Hilton Hotels', 'The Cheesecake Factory', 'Darden Restaurants', 'Hyatt', 'Four Seasons', 'Nobu Hospitality']
     },
     {
       match: ['hr', 'advocate', 'teacher'],
       titles: ['People Operations Specialist', 'Program Coordinator', 'Employee Relations Manager', 'Education Program Lead'],
-      companies: ['Westbridge Community Services', 'Brightpath Learning Network', 'Northfield Talent Group', 'Hawthorne Support Services']
+      companies: ['Workday', 'ADP', 'LinkedIn', 'Robert Half', 'Teach For America', 'Pearson', 'McGraw Hill', 'Coursera']
     },
     {
       match: ['construction', 'aviation'],
       titles: ['Operations Supervisor', 'Project Coordinator', 'Field Services Manager', 'Site Operations Lead'],
-      companies: ['Summit Ridge Infrastructure', 'Atlas Flight Services', 'Cedar Stone Projects', 'Granite Point Operations']
+      companies: ['Bechtel', 'Turner Construction', 'Skanska', 'Boeing', 'Delta Air Lines', 'United Airlines', 'Caterpillar', 'Fluor Corporation']
     },
     {
       match: ['designer', 'arts', 'apparel'],
       titles: ['Creative Designer', 'Art Director', 'Brand Designer', 'Visual Communications Lead'],
-      companies: ['Brightforge Studio', 'Northstar Creative House', 'Bluefield Brand Lab', 'Juniper Apparel Group']
+      companies: ['Nike', 'Figma', 'Canva', 'Squarespace', 'Lululemon', 'LVMH', 'Pentagram', 'IDEO']
     }
   ];
 
   const found = profiles.find((profile) => profile.match.some((term) => category.includes(term)));
   return found || {
     titles: ['Operations Specialist', 'Program Manager', 'Team Lead', 'Professional Consultant'],
-    companies: ['Northstar Group', 'Summit Ridge Partners', 'Harbor Peak Collective', 'Bluefield Services']
+    companies: ['Accenture', 'McKinsey & Company', 'Boston Consulting Group', 'Capgemini', 'IBM', 'Cognizant']
   };
 }
 
@@ -316,6 +316,17 @@ function isPlaceholderName(name, record) {
   }
 
   return false;
+}
+
+function shiftDatesTo2026(text) {
+  if (!text) return text;
+  const years = [];
+  String(text).replace(/\b(19|20)\d{2}\b/g, (m) => { years.push(Number(m)); });
+  if (years.length === 0) return text;
+  const maxYear = Math.max(...years);
+  if (maxYear >= 2026) return text;
+  const offset = 2026 - maxYear;
+  return String(text).replace(/\b((19|20)\d{2})\b/g, (m) => String(Number(m) + offset));
 }
 
 function replacePlaceholderTokens(text, context) {
@@ -524,9 +535,9 @@ async function enrichRecordWithOpenAI(record) {
   const context = buildSyntheticResumeContext(record);
   const designDirection = buildDesignDirection(record);
   const hasHtml = Boolean(rawContent.html);
-  const sourceContent = rawContent.html
+  const sourceContent = shiftDatesTo2026(rawContent.html
     ? replacePlaceholderTokens(rawContent.html, context)
-    : replacePlaceholderTokens(rawContent.text, context);
+    : replacePlaceholderTokens(rawContent.text, context));
 
   const t0 = Date.now();
   const response = await openai.responses.create({
@@ -573,16 +584,16 @@ async function enrichRecordWithOpenAI(record) {
           {
             type: 'input_text',
             text: [
-              'You create polished printable resume HTML from source resume content.',
+              'You create realistic printable resume HTML from source resume content that looks like a real person wrote it — not a professional resume writer.',
               hasHtml
                 ? 'The source is HTML from an existing resume. Preserve the structure, sections, and detail from the original HTML. Extract all content including job titles, dates, descriptions, and bullet points.'
                 : 'The source is plain text from a resume.',
               'Use the source content as the base. Do not discard sections or details from the original.',
-              'If the source contains placeholders like Company Name, Employer Name, Address, City, State, School Name, or University Name, replace them with believable synthetic values consistently.',
-              'When you need a fallback employer or role title, use the provided synthetic context so the result stays relevant to the resume category.',
+              'If the source contains placeholders like Company Name, Employer Name, Address, City, State, School Name, or University Name, replace them with the values from the provided synthetic context.',
+              'IMPORTANT: For ALL employer and company names in the resume, use ONLY the company name provided in synthetic_context. Do not invent fictional company names. If the resume has multiple employers, use the provided company for the most recent role and use other well-known real companies in the same industry for earlier roles.',
               'Do not leak raw placeholder tokens into the final profile or HTML.',
-              'Shift all dates forward so the most recent role ends in 2025 or says "Present". Keep the relative gaps between roles the same, just move the whole timeline forward to feel current.',
-              'You may clean wording, condense repetition, and improve formatting.',
+              'Every work experience entry MUST include a date range (e.g. "Jan 2022 – Present" or "2019 – 2023"). The most recent role must end in 2026 or say "Present". All dates in the source have already been shifted forward for you — preserve them as-is.',
+              'Keep the writing natural and imperfect — like a real person wrote it. Include some minor awkwardness: slightly inconsistent formatting, a mix of bullet point styles, occasional verbose or vague phrasing, and not every bullet needs a quantified metric. Real resumes are uneven. Do not over-polish.',
               'The HTML must be standalone with inline CSS only, no scripts, no external assets, and optimized for A4 print.',
               'The content must comfortably fill one A4 page. Avoid large empty gaps or half-empty pages. If the source content is short, expand bullet points, add detail to the summary, or use a layout that distributes content across the full page.',
               'Use compact but readable spacing. Padding and margins should be tight enough that the page feels full, not sparse.',
@@ -980,6 +991,11 @@ app.get('/', async (_req, res) => {
         gap: 12px;
         flex-wrap: wrap;
       }
+      a.secondary {
+        background: transparent;
+        color: var(--accent);
+        border: 2px solid var(--accent);
+      }
       code {
         background: rgba(28, 26, 24, 0.06);
         padding: 2px 6px;
@@ -1094,7 +1110,8 @@ app.get('/', async (_req, res) => {
       <p>Generates a polished OpenAI-designed one-pager from a random resume.</p>
       <p>Indexed resumes at startup: <strong>${resumes.length}</strong></p>
       <div class="hero-actions">
-        <a href="/resume/csv/openai.html" onclick="this.textContent='Generating\u2026';this.style.opacity='0.6';this.style.pointerEvents='none'">Generate a Resume</a>
+        <a href="/resume/csv/openai.pdf" onclick="this.textContent='Generating PDF\u2026';this.style.opacity='0.6';this.style.pointerEvents='none'">Generate PDF</a>
+        <a href="/resume/csv/openai.html" class="secondary" onclick="this.textContent='Generating HTML\u2026';this.style.opacity='0.6';this.style.pointerEvents='none'">Generate HTML</a>
       </div>
 
       <div class="ref-section">

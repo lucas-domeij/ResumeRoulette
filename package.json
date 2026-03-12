@@ -5,6 +5,10 @@
   "scripts": {
     "start": "node src/server.js",
     "import": "node scripts/import-resumes.js",
+    "batch": "node scripts/batch-generate.js",
+    "batch:pdf": "node scripts/batch-generate.js --format pdf",
+    "batch:html": "node scripts/batch-generate.js --format html",
+    "batch:both": "node scripts/batch-generate.js --format both",
     "test": "node --test"
   },
   "keywords": [],
