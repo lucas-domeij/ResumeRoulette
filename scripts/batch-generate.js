@@ -399,6 +399,13 @@ async function main() {
 
   const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
   const allRecords = manifest.records || [];
+
+  // Shuffle to get a mix of categories
+  for (let i = allRecords.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [allRecords[i], allRecords[j]] = [allRecords[j], allRecords[i]];
+  }
+
   const records = LIMIT > 0 ? allRecords.slice(0, LIMIT) : allRecords;
   console.log(`Batch generating ${records.length}${LIMIT ? ` of ${allRecords.length}` : ''} resumes (format: ${FORMAT}, concurrency: ${CONCURRENCY})`);
 
